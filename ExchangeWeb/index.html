@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Currency Exchange Office</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>💱 Currency Exchange Office</h1>
+  <div id="userInfo">
+    <span id="greeting"></span>
+    <button class="btn-red" onclick="logout()" id="logoutBtn" style="display:none">Logout</button>
+  </div>
+</header>
+
+<div id="authPanel">
+  <h2>Welcome</h2>
+  <p>Sign in to your exchange account</p>
+  <label>Username</label><input id="inUser" placeholder="username"/>
+  <label>Password</label><input id="inPass" type="password" placeholder="••••••••"/>
+  <div id="emailRow" style="display:none"><label>Email</label><input id="inEmail" placeholder="you@example.com"/></div>
+  <div class="row" style="margin-top:20px">
+    <button class="btn-primary" onclick="login()">Login</button>
+    <button class="btn-green" onclick="register()">Register</button>
+  </div>
+  <div id="authMsg"></div>
+</div>
+
+<div id="appPanel" class="container">
+  <div class="tabs">
+    <div class="tab active" onclick="switchTab('rates')">📈 Rates</div>
+    <div class="tab" onclick="switchTab('account')">👤 Account</div>
+    <div class="tab" onclick="switchTab('trade')">💰 Trade</div>
+    <div class="tab" onclick="switchTab('history')">📋 History</div>
+  </div>
+
+  <div id="tab-rates" class="tab-content active">
+    <div class="row" style="margin-bottom:16px">
+      <button class="btn-primary" onclick="loadRates()">Refresh All Rates</button>
+      <input id="inSearch" placeholder="e.g. USD" style="width:80px"/>
+      <button class="btn-ghost" onclick="searchRate()">Search</button>
+    </div>
+    <div class="card">
+      <table><thead><tr><th>Code</th><th>Name</th><th>Buy (Ask)</th><th>Sell (Bid)</th><th>Mid</th><th>Date</th></tr></thead>
+      <tbody id="ratesBody"></tbody></table>
+    </div>
+  </div>
+
+  <div id="tab-account" class="tab-content">
+    <div class="grid2">
+      <div class="card">
+        <h3>My Wallets</h3>
+        <table><thead><tr><th>Currency</th><th>Balance</th></tr></thead><tbody id="balBody"></tbody></table>
+        <button class="btn-ghost" onclick="loadBalance()" style="margin-top:16px">Refresh</button>
+      </div>
+      <div class="card">
+        <h3>Top Up PLN</h3>
+        <label>Amount (PLN)</label><input id="inTopup" type="number" placeholder="1000"/>
+        <button class="btn-green" onclick="topUp()" style="margin-top:12px">Top Up</button>
+        <div id="topupMsg"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="tab-trade" class="tab-content">
+    <div class="grid2">
+      <div class="card">
+        <h3 style="color:var(--green)">Buy Currency</h3>
+        <label>Currency Code</label><input id="inBuyCode" placeholder="USD"/>
+        <label>Amount</label><input id="inBuyAmt" type="number" placeholder="100"/>
+        <button class="btn-green" onclick="buyCurrency()" style="margin-top:16px;width:100%">🛒 Buy</button>
+        <div id="buyMsg"></div>
+      </div>
+      <div class="card">
+        <h3 style="color:var(--red)">Sell Currency</h3>
+        <label>Currency Code</label><input id="inSellCode" placeholder="USD"/>
+        <label>Amount</label><input id="inSellAmt" type="number" placeholder="100"/>
+        <button class="btn-red" onclick="sellCurrency()" style="margin-top:16px;width:100%">💸 Sell</button>
+        <div id="sellMsg"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="tab-history" class="tab-content">
+    <div class="card">
+      <h3>Historical NBP Rates</h3>
+      <div class="row">
+        <div><label>Currency</label><input id="inHistCode" placeholder="USD" style="width:80px"/></div>
+        <div><label>From</label><input id="inHistFrom" type="date"/></div>
+        <div><label>To</label><input id="inHistTo" type="date"/></div>
+        <button class="btn-primary" onclick="loadHistRates()">Fetch Rates</button>
+        <button class="btn-ghost" onclick="loadTxHistory()">My Transactions</button>
+      </div>
+    </div>
+    <div class="card">
+      <table><thead id="histHead"></thead><tbody id="histBody"></tbody></table>
+    </div>
+  </div>
+</div>
+
+<div id="status">Ready — make sure the API is running at http://localhost:5000</div>
+
+<script>
+// Connects to the local API and handles all UI interactions
+// SHA-256 hashing is done client-side before sending to the server
+
+const API = 'http://localhost:5000/api';
+let userId = null, showEmail = false;
+
+function setStatus(msg){ document.getElementById('status').textContent = new Date().toLocaleTimeString()+'  '+msg; }
+function showMsg(id,msg,ok){ const el=document.getElementById(id); el.className='msg '+(ok?'ok':'err'); el.textContent=msg; }
+
+async function hashPwd(str){
+  const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map(x=>x.toString(16).padStart(2,'0')).join('');
+}
+
+async function api(method,path,body){
+  try{
+    const res=await fetch(API+path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+    const text=await res.text();
+    try{ return{ok:res.ok,data:JSON.parse(text)}; }catch{ return{ok:res.ok,data:text}; }
+  }catch(e){ return{ok:false,data:'Cannot connect to API. Is the server running?'}; }
+}
+
+async function login(){
+  const u=document.getElementById('inUser').value.trim();
+  const h=await hashPwd(document.getElementById('inPass').value);
+  const r=await api('POST','/users/login',{username:u,passwordHash:h});
+  if(r.ok){ userId=r.data.userId; showApp(r.data.username); }
+  else showMsg('authMsg',typeof r.data==='string'?r.data:'Login failed',false);
+}
+
+async function register(){
+  if(!showEmail){ document.getElementById('emailRow').style.display='block'; showEmail=true; showMsg('authMsg','Enter your email and click Register again.',true); return; }
+  const u=document.getElementById('inUser').value.trim();
+  const e=document.getElementById('inEmail').value.trim();
+  const h=await hashPwd(document.getElementById('inPass').value);
+  const r=await api('POST','/users/register',{username:u,passwordHash:h,email:e});
+  if(r.ok){ userId=r.data.userId; showApp(r.data.username); }
+  else showMsg('authMsg',typeof r.data==='string'?r.data:'Registration failed',false);
+}
+
+function logout(){
+  userId=null;
+  document.getElementById('authPanel').style.display='block';
+  document.getElementById('appPanel').style.display='none';
+  document.getElementById('logoutBtn').style.display='none';
+  document.getElementById('greeting').textContent='';
+}
+
+function showApp(username){
+  document.getElementById('authPanel').style.display='none';
+  document.getElementById('appPanel').style.display='block';
+  document.getElementById('logoutBtn').style.display='inline-block';
+  document.getElementById('greeting').textContent='Hello, '+username;
+  const today=new Date().toISOString().slice(0,10);
+  const month=new Date(Date.now()-30*86400000).toISOString().slice(0,10);
+  document.getElementById('inHistFrom').value=month;
+  document.getElementById('inHistTo').value=today;
+  loadRates(); loadBalance();
+}
+
+function switchTab(name){
+  ['rates','account','trade','history'].forEach((t,i)=>{
+    document.querySelectorAll('.tab')[i].classList.toggle('active',t===name);
+    document.getElementById('tab-'+t).classList.toggle('active',t===name);
+  });
+}
+
+async function loadRates(){
+  setStatus('Fetching rates from NBP…');
+  const r=await api('GET','/rates');
+  if(!r.ok){setStatus('Error: '+r.data);return;}
+  document.getElementById('ratesBody').innerHTML=r.data.map(x=>
+    `<tr><td><b>${x.code}</b></td><td>${x.name}</td><td>${x.ask.toFixed(4)}</td><td>${x.bid.toFixed(4)}</td><td>${x.mid.toFixed(4)}</td><td>${x.date}</td></tr>`
+  ).join('');
+  setStatus(`Loaded ${r.data.length} currencies`);
+}
+
+async function searchRate(){
+  const code=document.getElementById('inSearch').value.trim().toUpperCase();
+  if(!code)return;
+  const r=await api('GET','/rates/'+code);
+  if(r.ok) document.getElementById('ratesBody').innerHTML=`<tr><td><b>${r.data.code}</b></td><td>${r.data.name}</td><td>${r.data.ask.toFixed(4)}</td><td>${r.data.bid.toFixed(4)}</td><td>${r.data.mid.toFixed(4)}</td><td>${r.data.date}</td></tr>`;
+  else setStatus('Not found: '+code);
+}
+
+async function loadBalance(){
+  const r=await api('GET',`/users/${userId}/balance`);
+  if(!r.ok)return;
+  const rows=[`<tr><td><b>PLN</b></td><td>${r.data.pln.toFixed(2)}</td></tr>`];
+  (r.data.wallets||[]).forEach(w=>rows.push(`<tr><td><b>${w.currencyCode}</b></td><td>${w.amount.toFixed(4)}</td></tr>`));
+  document.getElementById('balBody').innerHTML=rows.join('');
+}
+
+async function topUp(){
+  const amt=parseFloat(document.getElementById('inTopup').value);
+  if(!amt||amt<=0){showMsg('topupMsg','Enter a valid amount',false);return;}
+  const r=await api('POST',`/users/${userId}/topup`,{amount:amt});
+  showMsg('topupMsg',r.ok?r.data.message:(typeof r.data==='string'?r.data:'Error'),r.ok);
+  if(r.ok){loadBalance();document.getElementById('inTopup').value='';}
+}
+
+async function buyCurrency(){
+  const code=document.getElementById('inBuyCode').value.trim().toUpperCase();
+  const amt=parseFloat(document.getElementById('inBuyAmt').value);
+  const r=await api('POST',`/transactions/buy?userId=${userId}`,{currencyCode:code,amount:amt});
+  if(r.ok){ showMsg('buyMsg',`Bought ${r.data.amount} ${r.data.currencyCode} at ${r.data.rate.toFixed(4)} — paid ${r.data.plnEquivalent.toFixed(2)} PLN`,true); loadBalance(); }
+  else showMsg('buyMsg',typeof r.data==='string'?r.data:JSON.stringify(r.data),false);
+}
+
+async function sellCurrency(){
+  const code=document.getElementById('inSellCode').value.trim().toUpperCase();
+  const amt=parseFloat(document.getElementById('inSellAmt').value);
+  const r=await api('POST',`/transactions/sell?userId=${userId}`,{currencyCode:code,amount:amt});
+  if(r.ok){ showMsg('sellMsg',`Sold ${r.data.amount} ${r.data.currencyCode} at ${r.data.rate.toFixed(4)} — received ${r.data.plnEquivalent.toFixed(2)} PLN`,true); loadBalance(); }
+  else showMsg('sellMsg',typeof r.data==='string'?r.data:JSON.stringify(r.data),false);
+}
+
+async function loadHistRates(){
+  const code=document.getElementById('inHistCode').value.trim().toUpperCase();
+  const from=document.getElementById('inHistFrom').value;
+  const to=document.getElementById('inHistTo').value;
+  if(!code){loadTxHistory();return;}
+  const r=await api('GET',`/rates/${code}/history?from=${from}&to=${to}`);
+  if(!r.ok){setStatus('Error: '+r.data);return;}
+  document.getElementById('histHead').innerHTML='<tr><th>Code</th><th>Name</th><th>Ask</th><th>Bid</th><th>Mid</th><th>Date</th></tr>';
+  document.getElementById('histBody').innerHTML=r.data.map(x=>
+    `<tr><td>${x.code}</td><td>${x.name}</td><td>${x.ask.toFixed(4)}</td><td>${x.bid.toFixed(4)}</td><td>${x.mid.toFixed(4)}</td><td>${x.date}</td></tr>`
+  ).join('');
+  setStatus(`${r.data.length} rate entries for ${code}`);
+}
+
+async function loadTxHistory(){
+  const r=await api('GET',`/transactions?userId=${userId}`);
+  if(!r.ok)return;
+  document.getElementById('histHead').innerHTML='<tr><th>#</th><th>Type</th><th>Currency</th><th>Amount</th><th>Rate</th><th>PLN</th><th>Date</th></tr>';
+  document.getElementById('histBody').innerHTML=r.data.map(t=>
+    `<tr><td>${t.transactionId}</td><td style="color:${t.type==='BUY'?'var(--green)':'var(--red)'}">${t.type}</td><td>${t.currencyCode}</td><td>${t.amount.toFixed(4)}</td><td>${t.rate.toFixed(4)}</td><td>${t.plnEquivalent.toFixed(2)}</td><td>${new Date(t.timestamp).toLocaleString()}</td></tr>`
+  ).join('');
+  setStatus(`${r.data.length} transactions`);
+}
+</script>
+</body>
+</html>
